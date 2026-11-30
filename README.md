@@ -1,9 +1,8 @@
 # A Bi-Level Neural-guided Path Integral Framework for Real-Time Full-Horizon Signal Temporal Logic
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.10-blue)
-![CUDA](https://img.shields.io/badge/CUDA-13.0-green)
-![OS](https://img.shields.io/badge/OS-Ubuntu%2022.04-orange)
+![CUDA](https://img.shields.io/badge/CUDA-12-green)
+![OS](https://img.shields.io/badge/OS-Ubuntu%2022.04%20%2F%2024.04-orange)
 
 ## 📖 Introduction
 
@@ -31,10 +30,10 @@ https://github.com/user-attachments/assets/7401dfcf-27c4-434a-815d-17efebcf354a
 
 The framework relies heavily on GPU acceleration for real-time MPPI sampling. The codebase has been extensively tested on the following configuration:
 
-* **OS:** Ubuntu 22.04
-* **Hardware:** NVIDIA GPU (Tested on GeForce RTX 3070Ti Laptop)
-* **NVIDIA Driver:** >= 580.159
-* **CUDA Version:** 13.0 
+* **OS:** Ubuntu 22.04 / 24.04
+* **Hardware:** NVIDIA GPU (Tested on GeForce RTX 3070 Ti Laptop and RTX 5060 Laptop)
+* **NVIDIA Driver:** supporting CUDA 12.9 (tested: 580.159, 595.99)
+* **CUDA Version:** 12, installed by `environment.yml` as pip wheels (no system CUDA toolkit needed)
 * **Python:** 3.10
 
 ## 🛠️ Installation
@@ -43,8 +42,8 @@ Follow these steps to clone the repository and set up the required Conda environ
 
 ```bash
 # 1. Clone the repository
-git clone [https://github.com/luoyushuang11/A-Bi-Level-Neural-guided-Path-Integral-Framework.git](https://github.com/luoyushuang11/A-Bi-Level-Neural-guided-Path-Integral-Framework.git)
-cd NG_PI
+git clone https://github.com/yuanchen798/STL-BiNPI.git
+cd STL-BiNPI
 
 # 2. Create and activate the Conda environment
 conda env create -f environment.yml
@@ -60,7 +59,7 @@ python3 rlmppi.py
 The repository includes 9 comprehensive benchmarks covering mazes, autonomous overtaking, and reach-avoid tasks:
 
 ```text
-CBF_MPPI/
+STL-BiNPI/
 ├── simulation_maze_dualdyn/           # Maze scenario with 2 dynamic obstacles
 ├── simulation_maze_simple/            # Basic static maze scenario
 ├── simulation_maze_singledyn/         # Maze scenario with 1 dynamic obstacle
