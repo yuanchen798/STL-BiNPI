@@ -48,7 +48,7 @@ cd NG_PI
 
 # 2. Create and activate the Conda environment
 conda env create -f environment.yml
-conda activate ngpi_env
+conda activate stlbi
 
 # 3. Quick Start
 cd simulation_overtake_fast
@@ -71,6 +71,5 @@ CBF_MPPI/
 ├── simulation_reach_avoid_ordered9/   # Reach-avoid task with 9 ordered obstacles
 ├── simulation_reach_avoid_ordered13/  # Reach-avoid task with 13 ordered obstacles
 ├── assets/                            # Media assets (e.g., demo videos)
-├── environment.yml                    # Conda environment configuration
-└── requirements.txt                   # Pip dependencies
+└── environment.yml                    # Conda environment configuration
 ```
