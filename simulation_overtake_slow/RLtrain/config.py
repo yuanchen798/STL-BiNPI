@@ -15,7 +15,7 @@ class TGPOConfig:
 
     BATCH_SIZE = 512
     HIDDEN_SIZES = (512, 512, 512)
-    LR = 1e-4               # Learning rate
+    LR = 1e-5               # Learning rate (noise fine-tuning; the repository models were trained with 1e-4)
     WEIGHT_DECAY = 0.1        # Weight decay 
     GRAD_NORM_CLIP = 0.5      # Grad norm clip 
     PPO_EPOCHS = 10
@@ -67,6 +67,8 @@ class TGPOConfig:
     LAMBDA_SUCC = 20.0
     LAMBDA_INV = -3.5  
     LAMBDA_VEL = 0.5
+    LAMBDA_HOLD = 20.0    # lateral centring on the current goal once level with it (envs/rewards.py r_hold)
+    HOLD_SIGMA_X = 2.0    # longitudinal gate width of r_hold [m]
 
    
     N_MCMC = 500

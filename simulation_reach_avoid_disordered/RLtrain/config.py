@@ -46,6 +46,9 @@ class TGPOConfig:
     
     # === 4. Reward weight  ===
     # 
+    # goal time window: None, a goal counts only when reached exactly at its planned time (TGPO); d >= 0 [RL steps], when reached
+    # at any step of [t - d, t + d] around the planned time t within its STL window (rl.py / rlmppi.py --window)
+    GOAL_WINDOW = None
     LAMBDA_DIST = 0.3
     LAMBDA_PROG = 20.0
     LAMBDA_SUCC = 20.0

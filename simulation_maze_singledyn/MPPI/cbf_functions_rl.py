@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t, time_vars, reach_flags):
+def h_parts_jax(x, t, time_vars, reach_flags):
     
 
 
@@ -97,8 +97,8 @@ def h_x_jax(x, t, time_vars, reach_flags):
     b1_hard_val = -1.5 * t + 44.99 + 0.6 - dist_goal1
     b1_rl_val = -1.0 * t + t_rl_1 * 1.0 + 0.59 - dist_goal1
     # State update: if history is already True, or this frame just triggers, update to True
-    is_t1_match = jnp.abs(t - t_rl_1) < 1e-4
-    flag1_new = flag1 | (is_t1_match & (b1_rl_val >= 0))
+    is_t1_match = (t > t_rl_1 - 1e-4) & (t <= 30.00)
+    flag1_new = flag1 | (is_t1_match & (dist_goal1 <= 0.59))
 
     b1_rl = jnp.where(t > t_rl_1, jnp.inf, b1_rl_val)
     b1_hard = jnp.where(t > 30.00, jnp.inf,
@@ -107,12 +107,12 @@ def h_x_jax(x, t, time_vars, reach_flags):
     # Objective 2: [1.0, 9.0]
     t_rl_2 = jnp.round(time_vars[1]) * 0.2
     dist_goal2 = jnp.linalg.norm(pos - jnp.array([2.25, 9.0]))
-    b2_hard_val = 100#-1.5 * t + 59.99 + 0.6 - dist_goal2
+    b2_hard_val = -1.5 * t + 59.99 + 0.6 - dist_goal2
     #b2_rl_val = -2.0 * t + t_rl_2 * 2.0 + 0.59 - dist_goal2 #v3
     b2_rl_val = -1.0 * t + t_rl_2 * 1.0 + 0.59 - dist_goal2 #v2
     # State update: if history is already True, or this frame just triggers, update to True
-    is_t2_match = jnp.abs(t - t_rl_2) < 1e-4
-    flag2_new = flag2 | (is_t2_match & (b2_rl_val >= 0))
+    is_t2_match = (t > t_rl_2 - 1e-4) & (t <= 40.00)
+    flag2_new = flag2 | (is_t2_match & (dist_goal2 <= 0.59))
 
     b2_rl = jnp.where(t > t_rl_2, jnp.inf, b2_rl_val)
     b2_hard = jnp.where(t > 40.00, jnp.inf,
@@ -133,7 +133,15 @@ def h_x_jax(x, t, time_vars, reach_flags):
     ], axis=-1)
     
     h = jnp.min(all_b, axis=-1)
+    h_safe = jnp.min(jnp.concatenate([jnp.atleast_1d(b_static), jnp.atleast_1d(b_dynamic), jnp.atleast_1d(b_boundary)]))
+    h_hard = jnp.minimum(h_safe, jnp.minimum(b1_hard, b2_hard))
     
     new_reach_flags = jnp.array([flag1_new, flag2_new])
 
-    return h, new_reach_flags
+    return jnp.stack([h, h_hard, h_safe], axis=-1), new_reach_flags
+
+
+@jax.jit
+def h_x_jax(x, t, time_vars, reach_flags):
+    hs, new_reach_flags = h_parts_jax(x, t, time_vars, reach_flags)
+    return hs[..., 0], new_reach_flags

@@ -1,0 +1,136 @@
+import os
+import time
+import argparse
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from rlmppi import current_dir, animation, HierarchicalController, window_based_update_dynamic, sim_dynamics_step, noisy_step, h_x_jax, TGPOConfig, mppi_cfg, DT_RL, DT_MPPI, STEPS_PER_RL, LOGIC_WINDOWS
+
+
+def run_high_level(seed, noa=0.0, nop=0.0, ckpt=None, video=False):
+    save_dir = os.path.join(current_dir, "results")
+    os.makedirs(save_dir, exist_ok=True)
+    SIM_DURATION = 35.0
+    TOTAL_STEPS = int(SIM_DURATION / DT_MPPI)
+    model_path = os.path.join(current_dir, f"RLtrain/{ckpt}.msgpack" if ckpt else "RLtrain/dover_model_fast_s_2.msgpack")
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(model_path)
+    controller = HierarchicalController(model_path)
+
+    rng = jax.random.PRNGKey(seed)
+    k_noise = jax.random.fold_in(rng, 1)
+    print(f"Noise (relative variance): action {noa}, process {nop}")
+    rng, k_init, k_mcmc = jax.random.split(rng, 3)
+    k_x, k_y, k_theta = jax.random.split(k_init, 3)
+    start_x = jax.random.uniform(k_x, minval=0.0, maxval=1.0)
+    start_y = jax.random.uniform(k_y, minval=0.6, maxval=1.4)
+    start_theta = jax.random.uniform(k_theta, minval=0, maxval=jnp.pi/4.0)
+    start_v = 1.0 
+    curr_phys = init_phys = jnp.array([start_x, start_y, start_theta, start_v])
+    print(f"Initial state: {np.array(init_phys)}")
+    curr_full = jnp.concatenate([curr_phys, jnp.array([0., 0., 0., 0., 1.])])
+    time_vars, _ = controller.sample_initial_time(curr_full, k_mcmc)
+    print(f"RL planning time variables: {time_vars}")
+
+    action_scale = jnp.array([mppi_cfg.MAX_OMEGA, mppi_cfg.MAX_ACCEL])
+    curr_real_flags = jnp.zeros(controller.subgoals.shape[0], dtype=bool)
+    log_pos, log_cbf, latencies = [], [], []
+    task_completed_flag = False
+    goals, p = np.array(controller.subgoals), 0
+    win = np.array(TGPOConfig.CUSTOM_TIME_WINDOWS)[goals[:, 3].astype(int)] * STEPS_PER_RL
+    dyn = np.array(controller.obs_params)
+    total_sim_start = time.perf_counter()
+    video_refs = []
+    for step in range(TOTAL_STEPS):
+        loop_start = time.perf_counter()
+        t_now = step * DT_MPPI
+        if step % STEPS_PER_RL == 0:
+            obs = curr_full.at[2].set((curr_full[2] + jnp.pi) % (2 * jnp.pi) - jnp.pi)
+            mean, _ = controller.actor_apply(controller.actor_params, obs[None], time_vars[None])
+            action = jnp.tanh(mean[0]) * action_scale
+        if noa or nop:
+            k_noise, k_a, k_p = jax.random.split(k_noise, 3)
+            next_phys = noisy_step(curr_phys, action, k_a, k_p, noa, nop)
+        else:
+            next_phys = sim_dynamics_step(curr_phys, action, dt=DT_MPPI)
+        h_val_for_log, curr_real_flags = h_x_jax(next_phys, t_now + DT_MPPI, time_vars, curr_real_flags)
+        if (step + 1) % STEPS_PER_RL == 0:
+            next_logic = window_based_update_dynamic(curr_full, next_phys, controller.subgoals, controller.obs_params, LOGIC_WINDOWS, time_vars)
+            curr_p, next_p = int(curr_full[6]), int(next_logic[2])
+            if next_p != curr_p:
+                print(f"🔁 [Switch] Goal {curr_p} -> {next_p} at T={t_now:.2f}s")
+            if next_p >= controller.subgoals.shape[0] and not task_completed_flag:
+                print(f"🔁 [Switch] All goals completed at T={t_now:.2f}s")
+                task_completed_flag = True
+        else:
+            next_logic = curr_full[4:]
+        curr_full = jnp.concatenate([next_phys, next_logic])
+        curr_phys = next_phys
+        curr_full.block_until_ready()
+        latencies.append(time.perf_counter() - loop_start)
+        if video and step % STEPS_PER_RL == 0:
+            video_refs.append(np.asarray(controller.get_reference_trajectory_and_actions(obs, time_vars, jax.random.PRNGKey(0))[0][:, :2]))
+        log_pos.append(curr_phys)
+        log_cbf.append(h_val_for_log)
+        pos = np.asarray(curr_phys[:2])
+        if p < len(goals) and win[p, 0] <= step + 1 <= win[p, 1] and np.hypot(pos[0] - dyn[int(goals[p, 4]), 0] - dyn[int(goals[p, 4]), 2] * (step + 1) * DT_MPPI - goals[p, 0], pos[1] - goals[p, 1]) <= goals[p, 2]:
+            print(f"✨ [Reach] Goal {p} -> {p + 1} at T={(step + 1) * DT_MPPI:.2f}s")
+            p += 1
+            if p == len(goals):
+                print(f"🎉 The task is completed at T={(step + 1) * DT_MPPI:.2f}s!")
+        if step % 50 == 0:
+            valid_lats = latencies[STEPS_PER_RL:] if len(latencies) > STEPS_PER_RL else latencies
+            freq = 1.0 / (np.mean(valid_lats) * STEPS_PER_RL)
+            status = "DONE" if task_completed_flag else f"G{int(curr_full[6])}"
+            print(f"Step {step:04d} | Status={status} | Hz={freq:.1f}")
+    total_wall_time = time.perf_counter() - total_sim_start
+    total_compute_time = np.sum(latencies[STEPS_PER_RL:])
+    avg_latency = np.mean(latencies[STEPS_PER_RL:]) * STEPS_PER_RL
+    traj, k = np.array([init_phys] + log_pos), np.arange(TOTAL_STEPS + 1)
+    stl_traj = traj[:TOTAL_STEPS:STEPS_PER_RL]
+    obs, i = np.array(controller.obs_params), np.arange(len(stl_traj))
+    obs_x = obs[:, 0] + obs[:, 2] * DT_RL * i[:, None]
+    rho = [np.min(1.5 - np.abs(stl_traj[:, 1] - 2.0)), np.min(np.hypot(stl_traj[:, None, 0] - obs_x, stl_traj[:, None, 1] - obs[:, 1]) - 1.0)]
+    goal_times = []
+    for g in np.array(controller.subgoals):
+        lo, hi = TGPOConfig.CUSTOM_TIME_WINDOWS[int(g[3])]
+        w, ref = (i >= lo) & (i <= hi), int(g[4])
+        rho.append(np.max(g[2] - np.hypot(stl_traj[w, 0] - obs_x[w, ref] - g[0], stl_traj[w, 1] - g[1])))
+        hit = (np.hypot(traj[:, 0] - obs[ref, 0] - obs[ref, 2] * DT_MPPI * k - g[0], traj[:, 1] - g[1]) <= g[2]) & (k >= lo * STEPS_PER_RL) & (k <= hi * STEPS_PER_RL)
+        goal_times.append(round(float(k[hit][0] * DT_MPPI), 2) if hit.any() else None)
+    lo, hi = TGPOConfig.LANE_KEEP_WINDOW
+    rho.append(np.min(0.5 - np.abs(stl_traj[(i >= lo) & (i <= hi), 1] - 1.0)))
+    stl_robustness = float(min(rho))
+    success = stl_robustness > 0
+    print(f"\n{'='*40}")
+    print(f"Total Steps                       : {TOTAL_STEPS}")
+    print(f"Total Wall Time                   : {total_wall_time:.4f} s")
+    print(f"Total Compute Time                : {total_compute_time:.4f} s")
+    print(f"Average Latency (Per RL Step)     : {avg_latency*1000:.2f} ms")
+    print(f"Real-time Factor (RTF)            : {total_wall_time / SIM_DURATION:.2f}x")
+    print(f"Average Frame Rate (FPS)          : {1.0 / avg_latency:.2f} Hz")
+    print(f"STL Robustness                    : {stl_robustness:.4f}")
+    print(f"Success                           : {success}")
+    print(f"Goal-Reaching Time [s]            : {goal_times}")
+    print(f"{'='*40}\n")
+
+    history_states = np.array(log_pos)
+    cbf_values = np.array(log_cbf)
+    time_axis = np.linspace(0, len(cbf_values)*DT_MPPI, len(cbf_values))
+    goal_windows = np.array(TGPOConfig.CUSTOM_TIME_WINDOWS)[np.array(controller.subgoals)[:, 3].astype(int)] * TGPOConfig.DT
+    animation.plot_static_trajectory(history_states=history_states, rl_ref_trajs=[], obstacles=controller.obs_params, subgoals=controller.subgoals, map_limit=TGPOConfig.X_LIMIT, save_path=os.path.join(save_dir, "rl_tt.pdf"), goal_times=goal_times, goal_windows=goal_windows, stl_traj=stl_traj, stl_dt=TGPOConfig.DT, lane_window=np.array(TGPOConfig.LANE_KEEP_WINDOW) * TGPOConfig.DT)
+    animation.plot_cbf_safety(time_axis=time_axis, cbf_values=cbf_values, save_path=os.path.join(save_dir, "rl_tc.pdf"))
+    if video:
+        animation.generate_mppi_animation(history_states=history_states, rl_ref_trajs=video_refs, mppi_sampled_trajs=[], obstacles=controller.obs_params, subgoals=controller.subgoals, map_limit=TGPOConfig.X_LIMIT, steps_per_rl=STEPS_PER_RL, dt=DT_MPPI, save_path=os.path.join(save_dir, "rl.mp4"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=0, help="key for global rng")
+    parser.add_argument("--noa", type=float, default=0.0, help="action noise: relative variance V, std sqrt(V) * (1 rad/s, 4 m/s^2) on the commanded (omega, a), clipped to the actuator limits")
+    parser.add_argument("--nop", type=float, default=0.0, help="process noise: relative variance V, std sqrt(V) * (0.04 m, 0.04 m, 0.02 rad, 0.08 m/s) on (x, y, theta, v) per 0.02 s plant step")
+    parser.add_argument("--ckpt", default=None, help="checkpoint in RLtrain/ without extension, e.g. finetune_nop (default: the repository model)")
+    parser.add_argument("--video", action="store_true", help="save an MP4 of the rollout")
+    args = parser.parse_args()
+    run_high_level(args.seed, args.noa, args.nop, args.ckpt, args.video)

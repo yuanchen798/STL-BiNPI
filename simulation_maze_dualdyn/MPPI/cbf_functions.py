@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t):
+def h_parts_jax(x, t):
     
 
 
@@ -33,8 +33,8 @@ def h_x_jax(x, t):
     DYN_RADIUS = 0.5
     """
     #1balls
-    dyn_x_fixed = jnp.array([600.0])
-    dyn_phases = jnp.array([0.0])
+    dyn_x_fixed = jnp.array([5.8, 7.3])
+    dyn_phases = jnp.array([0.0, 9.0])
     DYN_RADIUS = 0.5
     
     
@@ -102,15 +102,21 @@ def h_x_jax(x, t):
     b_goals = jnp.array([b_goal1, b_goal2])
 
     
-    #all_b = jnp.concatenate([b_static, b_dynamic, b_boundary, b_goals])
-    all_b = jnp.concatenate([b_static, b_boundary, b_goals])
+    all_b = jnp.concatenate([b_static, b_dynamic, b_boundary, b_goals])
+    #all_b = jnp.concatenate([b_static, b_boundary, b_goals])
     
     
     # min(x) ≈ -log(sum(exp(-alpha * x))) / alpha
     alpha = 500.0
     neg_b = -all_b
     h = -jax_nn.logsumexp(neg_b * alpha) / alpha
-    return h
+    h_safe = jnp.min(jnp.concatenate([b_static, b_dynamic, b_boundary]))
+    return jnp.stack([h, h_safe])
+
+@jax.jit
+def h_x_jax(x, t):
+    return h_parts_jax(x, t)[0]
+
 
 def h_x_numpy(x, t):
     
@@ -145,8 +151,8 @@ def h_x_numpy(x, t):
     
     """
     
-    dyn_x_fixed = np.array([600.0])
-    dyn_phases  = np.array([0.0])
+    dyn_x_fixed = np.array([5.8, 7.3])
+    dyn_phases  = np.array([0.0, 9.0])
     DYN_RADIUS  = 0.5
     
   
@@ -210,8 +216,8 @@ def h_x_numpy(x, t):
     b_goals = np.array([b_goal1, b_goal2])
 
 
-    #all_b = np.concatenate([b_static, b_dynamic, b_boundary, b_goals])
-    all_b = np.concatenate([b_static, b_boundary, b_goals])
+    all_b = np.concatenate([b_static, b_dynamic, b_boundary, b_goals])
+    #all_b = np.concatenate([b_static, b_boundary, b_goals])
    
     neg_b = -all_b
 

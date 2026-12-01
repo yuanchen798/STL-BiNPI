@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t):
+def h_parts_jax(x, t):
     
     
    
@@ -41,7 +41,7 @@ def h_x_jax(x, t):
     dists_sq = jnp.sum(jnp.power(pos - obs_centers, 2), axis=-1)
     b_static_obs = dists_sq - safe_dist_sq
 
-    b11 = 99.10 - (jnp.power(x1, 2) + jnp.power(x2, 2))
+    b11 = 95.8441 - (jnp.power(x1, 2) + jnp.power(x2, 2))
 
     all_b = jnp.concatenate([
         jnp.atleast_1d(b1),           # b1
@@ -55,6 +55,7 @@ def h_x_jax(x, t):
     neg_b = -all_b
     alpha = 100.0
     h = -jax_nn.logsumexp(neg_b * alpha) / alpha
+    h_safe = jnp.minimum(jnp.min(b_static_obs), b11)
     
     
 
@@ -67,7 +68,12 @@ def h_x_jax(x, t):
     
     
 
-    return h
+    return jnp.stack([h, h_safe])
+
+@jax.jit
+def h_x_jax(x, t):
+    return h_parts_jax(x, t)[0]
+
 
 def h_x_numpy(x, t):
     
@@ -106,7 +112,7 @@ def h_x_numpy(x, t):
     b_static_obs = dists_sq - safe_dist_sq
 
    
-    b11 = 99.10 - (np.power(x1, 2) + np.power(x2, 2))
+    b11 = 95.8441 - (np.power(x1, 2) + np.power(x2, 2))
 
     all_b = np.concatenate([
         np.array([b1]),

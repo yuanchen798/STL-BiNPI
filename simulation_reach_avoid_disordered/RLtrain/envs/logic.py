@@ -55,7 +55,11 @@ def update_augmented_state(aug_state, next_phys_state, time_vars, subgoals_array
     
     # [Strict Time Constraint]
     # tau_next Must be exactly equal to the target point in time sampled
-    time_match = (tau_next == t_target)
+    if TGPOConfig.GOAL_WINDOW is None:
+        time_match = (tau_next == t_target)
+    else:
+        a, b = jnp.array(TGPOConfig.CUSTOM_TIME_WINDOWS)[t_idx]
+        time_match = (tau_next >= jnp.maximum(a, t_target - TGPOConfig.GOAL_WINDOW)) & (tau_next <= jnp.minimum(b, t_target + TGPOConfig.GOAL_WINDOW))
     
     # Completion Conditions: (Not Completed r!=2) & (Time Up) & (Space Up)
     cond_finish = (r != 2) & time_match & mu_satisfied

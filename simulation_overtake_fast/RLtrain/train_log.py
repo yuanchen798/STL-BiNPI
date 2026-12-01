@@ -152,6 +152,8 @@ class TGPOTrainer:
             print("[Init] Using Static STL Evaluator")
         
         # 5. Initialize the logger
+        self.nop, self.nop_uniform = 0.0, False
+        
         self.log_history = {
             "iter": [], "reward": [], "success": [], "entropy": [], "critic_loss": [], "actor_loss": [] 
         }
@@ -159,7 +161,7 @@ class TGPOTrainer:
         print("[Init] Ready.")
 
     def save_checkpoint(self, filename="dover_model_slow_s_2.msgpack"):
-        ckpt = {'actor': self.actor_state, 'critic': self.critic_state}
+        ckpt = {'actor': self.actor_state, 'critic': self.critic_state, 'elite_times': self.elite_times, 'elite_scores': self.elite_scores, 'rng': self.rng}
         with open(filename, 'wb') as f:
             f.write(serialization.to_bytes(ckpt))
         print(f"[Checkpoint] ✅ Model has been saved to: {filename}")
@@ -246,9 +248,10 @@ class TGPOTrainer:
             time_batch = jnp.concatenate([t_uni, t_mcmc, t_elite_samples], axis=0)
             
             init_states = reset_states(key_rollout, n_batch)
+            nop = self.nop * (jax.random.uniform(jax.random.fold_in(key_rollout, 1), (n_batch,)) if self.nop_uniform else jnp.ones(n_batch))
             
             phys_trajs, transitions = rollout_episode(
-                key_rollout, self.actor.apply, self.actor_state.params, init_states, time_batch, self.scenario
+                key_rollout, self.actor.apply, self.actor_state.params, init_states, time_batch, self.scenario, nop
             )
             last_phys_trajs = phys_trajs
             

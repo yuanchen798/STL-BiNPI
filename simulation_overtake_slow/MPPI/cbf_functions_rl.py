@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t, time_vars, reach_flags):
+def h_parts_jax(x, t, time_vars, reach_flags):
     
     
    
@@ -42,9 +42,9 @@ def h_x_jax(x, t, time_vars, reach_flags):
     b_rl_val   = -2.0 * t + t_rl * 2.0 + 0.44 - dist
     
    
-    is_t_match = jnp.abs(t - t_rl) < 1e-4
+    is_t_match = (t > t_rl - 1e-4) & (t <= t_hard)
   
-    new_reach_flags = reach_flags | (is_t_match & (b_rl_val >= 0))
+    new_reach_flags = reach_flags | (is_t_match & (dist <= 0.44))
     
 
     b_rl   = jnp.where(t > t_rl, jnp.inf, b_rl_val)
@@ -63,6 +63,8 @@ def h_x_jax(x, t, time_vars, reach_flags):
 
 
     h = jnp.min(all_b, axis=-1)
+    h_safe = jnp.min(jnp.concatenate([b_safe, b_lane, b_lane_final], axis=-1), axis=-1)
+    h_hard = jnp.minimum(h_safe, jnp.min(b_hard, axis=-1))
     
 
 
@@ -70,4 +72,10 @@ def h_x_jax(x, t, time_vars, reach_flags):
 
 
 
-    return h, new_reach_flags
+    return jnp.stack([h, h_hard, h_safe], axis=-1), new_reach_flags
+
+
+@jax.jit
+def h_x_jax(x, t, time_vars, reach_flags):
+    hs, new_reach_flags = h_parts_jax(x, t, time_vars, reach_flags)
+    return hs[..., 0], new_reach_flags

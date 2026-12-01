@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t):
+def h_parts_jax(x, t):
     
     
    
@@ -23,7 +23,6 @@ def h_x_jax(x, t):
     
     
     
-    """
     
 
     x1 = x[0]
@@ -37,8 +36,8 @@ def h_x_jax(x, t):
     target_y      = jnp.array([3.0, 1.0, 3.0, 1.0])
 
     
-    #obs_vx     = jnp.array([0.4, 0.6, 0.8, 1.0])
-    obs_vx     = jnp.array([0.5, 0.5, 0.8, 1.0])
+    obs_vx     = jnp.array([0.4, 0.6, 0.8, 1.0])
+    #obs_vx     = jnp.array([0.5, 0.5, 0.8, 1.0])
 
 
     x_obs_t = obs_x_init + obs_vx * t
@@ -77,6 +76,7 @@ def h_x_jax(x, t):
 
    
     h = -jax_nn.logsumexp(all_neg_b * alpha) / alpha
+    h_safe = jnp.min(jnp.concatenate([b_safe, jnp.array([b_lane, b_lane_final])]))
     """
 
 
@@ -150,7 +150,13 @@ def h_x_jax(x, t):
 
 
 
-    return h
+    """
+    return jnp.stack([h, h_safe])
+
+@jax.jit
+def h_x_jax(x, t):
+    return h_parts_jax(x, t)[0]
+
 
 def h_x_numpy(x, t):
     
@@ -158,7 +164,6 @@ def h_x_numpy(x, t):
     
     
     
-    """
     # Dynamic overtaking, but speed is defined as high speed and normal version but speed defined as high-speed and normal versions
     x1 = x[0]
     x2 = x[1]
@@ -174,8 +179,8 @@ def h_x_numpy(x, t):
     
     # --- 2. Vectorized Computation Obstacle Current Location ---
     # Numpy broadcast mechanism: (4,) + scalar * scalar -> (4,)
-    #obs_vx     = np.array([0.4, 0.6, 0.8, 1.0])
-    obs_vx     = np.array([0.5, 0.5, 0.8, 1.0])
+    obs_vx     = np.array([0.4, 0.6, 0.8, 1.0])
+    #obs_vx     = np.array([0.5, 0.5, 0.8, 1.0])
 
 
 
@@ -305,5 +310,6 @@ def h_x_numpy(x, t):
     
 
     
+    """
     return h
     

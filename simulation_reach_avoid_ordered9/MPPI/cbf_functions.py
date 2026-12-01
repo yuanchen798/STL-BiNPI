@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t):
+def h_parts_jax(x, t):
     
     
 
@@ -55,12 +55,13 @@ def h_x_jax(x, t):
     b10 = - 1.44 + jnp.power(x1 + 2.5, 2) + jnp.power(x2 - 2.5, 2)
 
 
-    b11 = 99.10 - jnp.power(x1, 2) - jnp.power(x2, 2)
+    b11 = 95.8441 - jnp.power(x1, 2) - jnp.power(x2, 2)
 
 
     neg_b = jnp.array([-b1, -b2, -b3, -b4, -b5, -b6, -b7, -b8, -b9, -b10, -b11, -b12, -b13])
     alpha = 100.0
     h = -jax_nn.logsumexp(neg_b * alpha) / alpha
+    h_safe = jnp.min(jnp.stack([b2, b3, b4, b5, b6, b7, b8, b9, b10, b11]))
     
     
 
@@ -73,7 +74,12 @@ def h_x_jax(x, t):
     
     
 
-    return h
+    return jnp.stack([h, h_safe])
+
+@jax.jit
+def h_x_jax(x, t):
+    return h_parts_jax(x, t)[0]
+
 
 def h_x_numpy(x, t):
     
@@ -106,7 +112,7 @@ def h_x_numpy(x, t):
     b10 = - 1.44 + np.power(x1 + 2.5, 2) + np.power(x2 - 2.5, 2)
 
   
-    b11 = 99.10 - np.power(x1, 2) - np.power(x2, 2)
+    b11 = 95.8441 - np.power(x1, 2) - np.power(x2, 2)
 
   
     neg_b = np.array([-b1, -b2, -b3, -b4, -b5, -b6, -b7, -b8, -b9, -b10, -b11, -b12, -b13])

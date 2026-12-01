@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t):
+def h_parts_jax(x, t):
     
 
 
@@ -37,7 +37,7 @@ def h_x_jax(x, t):
     DYN_RADIUS = 0.5
     """
     #1balls
-    dyn_x_fixed = jnp.array([600.0])
+    dyn_x_fixed = jnp.array([6.0])
     dyn_phases = jnp.array([0.0])
     DYN_RADIUS = 0.5
     
@@ -115,15 +115,21 @@ def h_x_jax(x, t):
    
     # 1. Stitch all constraints: 8 (static) + 2 (dynamic) + 1 (boundary) = 11
     # Tip: If you have a b_target, please join here: jnp.concatenate([..., b_target])
-    #all_b = jnp.concatenate([b_static, b_dynamic, b_boundary, b_goals])
-    all_b = jnp.concatenate([b_static, b_boundary, b_goals])
+    all_b = jnp.concatenate([b_static, b_dynamic, b_boundary, b_goals])
+    #all_b = jnp.concatenate([b_static, b_boundary, b_goals])
     
     # 2. LogSumExp calculates the smoothing minimum
     # min(x) ≈ -log(sum(exp(-alpha * x))) / alpha
     alpha = 500.0
     neg_b = -all_b
     h = -jax_nn.logsumexp(neg_b * alpha) / alpha
-    return h
+    h_safe = jnp.min(jnp.concatenate([b_static, b_dynamic, b_boundary]))
+    return jnp.stack([h, h_safe])
+
+@jax.jit
+def h_x_jax(x, t):
+    return h_parts_jax(x, t)[0]
+
 
 def h_x_numpy(x, t):
     
@@ -162,7 +168,7 @@ def h_x_numpy(x, t):
     
     """
     #Scenario2 1 ball
-    dyn_x_fixed = np.array([600.0])
+    dyn_x_fixed = np.array([6.0])
     dyn_phases  = np.array([0.0])
     DYN_RADIUS  = 0.5
     
@@ -242,8 +248,8 @@ def h_x_numpy(x, t):
     # 6. Merge all constraints and compute LogSumExp
     # ==========================================
     # Stitching: 8 (static) + 2 (moving) + 1 (box) + 2 (target) = 13
-    #all_b = np.concatenate([b_static, b_dynamic, b_boundary, b_goals])
-    all_b = np.concatenate([b_static, b_boundary, b_goals])
+    all_b = np.concatenate([b_static, b_dynamic, b_boundary, b_goals])
+    #all_b = np.concatenate([b_static, b_boundary, b_goals])
    
     neg_b = -all_b
     

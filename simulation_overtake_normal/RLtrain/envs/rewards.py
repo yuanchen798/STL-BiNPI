@@ -40,6 +40,10 @@ def compute_dense_reward(aug_state, next_aug_state, next_phys_state, subgoals_ar
     
     
     y_curr = next_phys_state[1]
+    # hold: once level with the current goal, stay laterally centred on it until the logic switches
+    # (under noise the agent drifted out of the goal sideways, towards the road centre, while waiting for tau)
+    dx_goal = next_phys_state[0] - real_goal_x
+    r_hold = -TGPOConfig.LAMBDA_HOLD * (y_curr - goal_y) ** 2 * jnp.exp(-(dx_goal / TGPOConfig.HOLD_SIGMA_X) ** 2) * (1.0 - is_cruise_phase)
     theta = next_phys_state[2]
     v = next_phys_state[3]
     v_x = v * jnp.cos(theta)
@@ -51,7 +55,7 @@ def compute_dense_reward(aug_state, next_aug_state, next_phys_state, subgoals_ar
     r_speed = jnp.exp(-diff_sq / 0.5) * TGPOConfig.LAMBDA_VEL*10
     
     
-    r_center = - ((y_curr - 1.0) ** 2) * 2.0
+    r_center = - ((y_curr - 1.0) ** 2) * 20.0
     
     
     r_damp = - (v_y ** 2) * 0.1
@@ -67,4 +71,4 @@ def compute_dense_reward(aug_state, next_aug_state, next_phys_state, subgoals_ar
     r_inv = is_violation * TGPOConfig.LAMBDA_INV
     
   
-    return r_dist + r_prog + r_succ + r_inv + r_cruise
+    return r_dist + r_prog + r_succ + r_inv + r_cruise + r_hold

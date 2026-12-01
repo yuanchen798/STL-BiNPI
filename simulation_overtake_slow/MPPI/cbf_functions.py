@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import nn as jax_nn
 
 @jax.jit
-def h_x_jax(x, t):
+def h_parts_jax(x, t):
     
     
    
@@ -68,6 +68,7 @@ def h_x_jax(x, t):
 
    
     h = -jax_nn.logsumexp(all_neg_b * alpha) / alpha
+    h_safe = jnp.min(jnp.concatenate([b_safe, jnp.array([b_lane, b_lane_final])]))
     
 
 
@@ -75,7 +76,12 @@ def h_x_jax(x, t):
 
 
 
-    return h
+    return jnp.stack([h, h_safe])
+
+@jax.jit
+def h_x_jax(x, t):
+    return h_parts_jax(x, t)[0]
+
 
 def h_x_numpy(x, t):
     

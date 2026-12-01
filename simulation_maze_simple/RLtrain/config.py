@@ -28,7 +28,7 @@ class TGPOConfig:
     TIME_SCALE = 200
     CUSTOM_TIME_WINDOWS = [
         (0.0, 150.0),
-        (150.0, 200.0)
+        (100.0, 200.0)
     ]
 
     """SAMPLING_WINDOWS = [

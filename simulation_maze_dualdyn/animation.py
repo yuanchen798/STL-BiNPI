@@ -3,7 +3,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from matplotlib.collections import LineCollection
-from matplotlib.animation import FuncAnimation
+from matplotlib.animation import FuncAnimation, FFMpegWriter
+
+VIDEO_DPI, VIDEO_CRF = 100, 28   # MP4 resolution and x264 quality (higher CRF = smaller file)
 
 
 INTERNAL_DYN_OBS_PARAMS = np.array([
@@ -25,13 +27,43 @@ def get_dyn_pos_internal(t, param):
         y = y_max - (mod - length)
     return x_fixed, y
 
+def _runs(margin):
+    # runs of consecutive STL samples with a negative margin
+    idx = np.flatnonzero(margin < 0)
+    return np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1) if len(idx) else []
+
+
+def _mark(ax, labels, xy, radius, color, text, label):
+    # dashed robot circle and a note at a failure; one legend entry per failure type
+    ax.add_patch(patches.Circle(xy, radius, fill=False, edgecolor=color, linestyle='--', linewidth=1.5, zorder=11, label=None if label in labels else label))
+    labels.add(label)
+    ax.text(xy[0], xy[1] + radius + 0.15, text, ha='center', va='bottom', fontsize=7, color=color, fontweight='bold', zorder=12)
+
+def _goal_failure(ax, labels, p, val, j, lo, hi, stl_dt, radius):
+    # val: goal predicate on the STL samples, window [lo, hi] s inclusive; mark only if it fails
+    idx = np.arange(len(val))
+    a, b = round(lo / stl_dt), round(hi / stl_dt)
+    win = (idx >= a) & (idx <= b)
+    if (val[win] > 0).any():
+        return
+    out = np.flatnonzero(val > 0)
+    if len(out):
+        k = out[np.argmin(np.minimum(np.abs(out - a), np.abs(out - b)))]
+        _mark(ax, labels, p[k], radius, 'purple', f"G{j} reached at t = {k * stl_dt:.1f} s (window {lo:g}-{hi:g} s)", 'Goal reached outside its window')
+    else:
+        k = np.flatnonzero(win)[np.argmax(val[win])]
+        _mark(ax, labels, p[k], radius, 'purple', f"G{j} not reached (closest at t = {k * stl_dt:.1f} s)", 'Goal not reached: closest approach')
+
 def plot_static_trajectory(
     history_states, 
     rl_ref_trajs, 
     obstacles, 
     subgoals, 
     map_limit, 
-    save_path
+    save_path,
+    stl_traj,
+    stl_dt,
+    goal_windows
 ):
     
     print(f"📊 Static trajectory mapping is being drawn: {save_path} ...")
@@ -55,6 +87,15 @@ def plot_static_trajectory(
                 ax.add_patch(patches.Rectangle((lx, ly), w, h, color='r', alpha=0.3, label=label))
         
 
+    for i, p in enumerate(INTERNAL_DYN_OBS_PARAMS[(INTERNAL_DYN_OBS_PARAMS[:, 0] >= 0.0) & (INTERNAL_DYN_OBS_PARAMS[:, 0] <= 12.0)]):
+        x, y_min, y_max, speed, r, _ = p
+        ax.add_patch(patches.Rectangle((x - r, y_min - r), 2 * r, y_max - y_min + 2 * r, color='darkred', alpha=0.15, label='Dynamic obstacle range' if i == 0 else None))
+        (x0, y0), (_, y1) = get_dyn_pos_internal(0.0, p), get_dyn_pos_internal(0.1, p)
+        ax.add_patch(patches.Circle((x0, y0), r, color='darkred', alpha=0.7, zorder=5, label='Dynamic obstacle (t=0)' if i == 0 else None))
+        d = np.sign(y1 - y0)
+        # arrow: initial direction, length = distance covered in 2.5 s
+        ax.arrow(x0, y0 + d * r, 0, d * 2.5 * speed, width=0.05, head_width=0.3, length_includes_head=True, color='darkred', zorder=6)
+
     if subgoals is not None:
         for i, g in enumerate(subgoals):
             label = 'Subgoal' if i == 0 else None
@@ -68,7 +109,7 @@ def plot_static_trajectory(
             ax.add_collection(lc)
         except:
             pass
-        ax.plot([], [], color='limegreen', linewidth=1.5, label='RL Guidance Plan')
+        ax.plot([], [], color='limegreen', linewidth=1.5, label='RL Guidance')
 
 
     if len(history_states) > 0:
@@ -76,9 +117,33 @@ def plot_static_trajectory(
         ax.plot(history_states[:, 0], history_states[:, 1], 
                 color='blue', linewidth=4.0, alpha=0.9, label='Actual Trajectory') 
 
-        ax.scatter(history_states[0,0], history_states[0,1], c='lime', s=150, zorder=10, edgecolors='k', label='Start')
-        ax.scatter(history_states[-1,0], history_states[-1,1], c='red', marker='X', s=150, zorder=10, edgecolors='k', label='End')
+        ax.add_patch(patches.Circle(history_states[0, :2], 0.2, facecolor='lime', edgecolor='k', zorder=10))
+        ax.plot([], [], 'o', mfc='lime', mec='k', ms=10, label='Start (r=0.2)')
+        ax.add_patch(patches.Circle(history_states[-1, :2], 0.2, facecolor='red', edgecolor='k', zorder=10))
+        ax.plot([], [], 'o', mfc='red', mec='k', ms=10, label='End')
     
+
+    # failures on the STL samples (as in stl_robustness)
+    ROBOT_RADIUS = 0.2
+    p, ts, labels, boxes = np.asarray(stl_traj)[:, :2], np.arange(len(stl_traj)) * stl_dt, set(), np.asarray(obstacles)
+    d = np.abs(p[:, None] - boxes[None, :, :2]) - boxes[None, :, 2:] / 2.0
+    m = np.linalg.norm(np.maximum(d, 0.0), axis=-1) + np.minimum(d.max(-1), 0.0) - ROBOT_RADIUS
+    for r in _runs(m.min(1)):
+        k = r[np.argmin(m[r].min(1))]
+        _mark(ax, labels, p[k], ROBOT_RADIUS, 'red', f"collision with wall {m[k].argmin()}, t = {ts[k]:.1f} s ({-m[k].min():.2f} m)", 'Collision (deepest point)')
+    for o, prm in enumerate(INTERNAL_DYN_OBS_PARAMS):
+        c = np.array([get_dyn_pos_internal(t, prm) for t in ts])
+        md = np.linalg.norm(p - c, axis=1) - ROBOT_RADIUS - prm[4]
+        for r in _runs(md):
+            k = r[np.argmin(md[r])]
+            ax.add_patch(patches.Circle(c[k], prm[4], fill=False, edgecolor='red', linestyle='--', linewidth=1.5, zorder=11))
+            _mark(ax, labels, p[k], ROBOT_RADIUS, 'red', f"collision with moving obstacle {o}, t = {ts[k]:.1f} s ({-md[k]:.2f} m)", 'Collision (deepest point)')
+    ws = np.minimum(p.min(1), (np.array([12.0, 10.0]) - p).min(1)) - ROBOT_RADIUS
+    for r in _runs(ws):
+        k = r[np.argmin(ws[r])]
+        _mark(ax, labels, p[k], ROBOT_RADIUS, 'darkorange', f"out of workspace, t = {ts[k]:.1f} s ({-ws[k]:.2f} m)", 'Out of workspace')
+    for j, (g, (lo, hi)) in enumerate(zip(np.asarray(subgoals), goal_windows)):
+        _goal_failure(ax, labels, p, g[2] - np.linalg.norm(p - g[:2], axis=1), j, lo, hi, stl_dt, ROBOT_RADIUS)
 
     ax.set_title("Simulation Summary: Trajectory & Environment", fontsize=16)
     ax.set_aspect('equal')
@@ -215,7 +280,7 @@ def generate_mppi_animation(
             print(f"\r   -> Rendering frame {frame}/{total_frames} ({frame/total_frames*100:.1f}%)", end="")
             
         artists = []
-        t_now = frame * dt
+        t_now = (frame + 1) * dt  # history_states[frame] is the state after step frame + 1
         
         
         curr_pos = history_states[frame]
@@ -266,7 +331,7 @@ def generate_mppi_animation(
     plt.tight_layout()
     
     try:
-        ani.save(save_path, writer='ffmpeg', fps=real_time_fps, dpi=200, bitrate=3000)
+        ani.save(save_path, writer=FFMpegWriter(fps=real_time_fps, codec='libx264', extra_args=['-crf', str(VIDEO_CRF), '-preset', 'medium', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2']), dpi=VIDEO_DPI)
         print(f"\n✅ Animation generated successfully: {save_path}")
     except Exception as e:
         print(f"\n❌ Error: Failed to generate MP4.")
@@ -323,12 +388,12 @@ def generate_mppi_animation(
             ax.text(g[0], g[1], f"G{i}", ha='center', va='center', color='black', fontweight='bold')
             
    
-    # dyn_patches = []
-    # for param in INTERNAL_DYN_OBS_PARAMS:
-    #     r = param[4]
-    #     patch = patches.Circle((0, 0), r, color='darkred', alpha=0.7, zorder=15)
-    #     ax.add_patch(patch)
-    #     dyn_patches.append(patch)
+    dyn_patches = []
+    for param in INTERNAL_DYN_OBS_PARAMS:
+        r = param[4]
+        patch = patches.Circle((0, 0), r, color='darkred', alpha=0.7, zorder=15)
+        ax.add_patch(patch)
+        dyn_patches.append(patch)
 
 
     max_samples = 50
@@ -351,7 +416,7 @@ def generate_mppi_animation(
     legend_elements = [
         plt.Line2D([0], [0], color='k', ls='--', lw=2, label='Boundary'),
         plt.Line2D([0], [0], color='r', marker='s', linestyle='None', alpha=0.4, markersize=10, label='Static Obs'),
-        # plt.Line2D([0], [0], color='darkred', marker='o', linestyle='None', alpha=0.7, markersize=10, label='Dyn Obs'),
+        plt.Line2D([0], [0], color='darkred', marker='o', linestyle='None', alpha=0.7, markersize=10, label='Dyn Obs'),
         plt.Line2D([0], [0], color='purple', marker='o', linestyle='None', alpha=0.3, markersize=10, label='Goal'),
         plt.Line2D([0], [0], color='darkorange', lw=1, label='MPPI Samples'),
         plt.Line2D([0], [0], color='green', lw=2.5, ls='--', label='RL Guidance'),
@@ -367,7 +432,7 @@ def generate_mppi_animation(
             print(f"\r   -> Rendering frame {frame}/{total_frames} ({frame/total_frames*100:.1f}%)", end="")
             
         artists = []
-        t_now = frame * dt 
+        t_now = (frame + 1) * dt  # history_states[frame] is the state after step frame + 1
         
     
         curr_pos = history_states[frame]
@@ -379,10 +444,10 @@ def generate_mppi_animation(
         traj_line.set_data(curr_traj[:, 0], curr_traj[:, 1])
         artists.append(traj_line)
       
-        # for i, param in enumerate(INTERNAL_DYN_OBS_PARAMS):
-        #     dx, dy = get_dyn_pos_internal(t_now, param)
-        #     dyn_patches[i].center = (dx, dy)
-        #     artists.append(dyn_patches[i])
+        for i, param in enumerate(INTERNAL_DYN_OBS_PARAMS):
+            dx, dy = get_dyn_pos_internal(t_now, param)
+            dyn_patches[i].center = (dx, dy)
+            artists.append(dyn_patches[i])
         
   
         rl_idx = frame // steps_per_rl
@@ -415,7 +480,7 @@ def generate_mppi_animation(
     plt.tight_layout()
     
     try:
-        ani.save(save_path, writer='ffmpeg', fps=real_time_fps, dpi=200, bitrate=3000)
+        ani.save(save_path, writer=FFMpegWriter(fps=real_time_fps, codec='libx264', extra_args=['-crf', str(VIDEO_CRF), '-preset', 'medium', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2']), dpi=VIDEO_DPI)
         print(f"\n✅ Animation generated successfully: {save_path}")
     except Exception as e:
         print(f"\n❌ Error: Failed to generate MP4.")

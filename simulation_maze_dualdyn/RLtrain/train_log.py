@@ -136,6 +136,7 @@ class TGPOTrainer:
         self.elite_times = self.elite_buffer.times
         self.elite_scores = self.elite_buffer.scores
         self.stl_evaluator = STLEvaluator(self.scenario.obstacles, self.scenario.subgoals)
+        self.nop, self.nop_uniform = 0.0, False
         
         # 5. Initialize the log
         self.log_history = {
@@ -145,7 +146,7 @@ class TGPOTrainer:
         print("[Init] Ready.")
 
     def save_checkpoint(self, filename="local_minima_trap_model_noballs_s_2.msgpack"):
-        ckpt = {'actor': self.actor_state, 'critic': self.critic_state}
+        ckpt = {'actor': self.actor_state, 'critic': self.critic_state, 'elite_times': self.elite_times, 'elite_scores': self.elite_scores, 'rng': self.rng}
         with open(filename, 'wb') as f:
             f.write(serialization.to_bytes(ckpt))
         print(f"[Checkpoint] ✅ Model saved to: {filename}")
@@ -250,8 +251,9 @@ class TGPOTrainer:
             
             # 2. Rollout
             init_states = reset_states(key_rollout, n_batch)
+            nop = self.nop * (jax.random.uniform(jax.random.fold_in(key_rollout, 1), (n_batch,)) if self.nop_uniform else jnp.ones(n_batch))
             phys_trajs, transitions = rollout_episode(
-                key_rollout, self.actor.apply, self.actor_state.params, init_states, time_batch, self.scenario
+                key_rollout, self.actor.apply, self.actor_state.params, init_states, time_batch, self.scenario, nop
             )
             last_phys_trajs = phys_trajs
             

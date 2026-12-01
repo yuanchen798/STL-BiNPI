@@ -7,6 +7,9 @@ from envs.dynamics import unicycle_step
 from envs.logic import update_augmented_state
 from envs.rewards import compute_dense_reward
 
+# process noise of the noise fine-tuning, fixed and the same in all scenarios (as NOP_SCALE in rlmppi.py): x, y, theta, v
+NOP_SCALE = jnp.array([2.0, 2.0, 1.0, 4.0])  # m/s, m/s, rad/s, m/s^2
+
 @partial(jax.jit, static_argnames=['actor_apply_fn', 'scenario'])
 def rollout_episode(
     rng_key,
@@ -14,7 +17,8 @@ def rollout_episode(
     actor_params,
     init_aug_states,
     time_vars,
-    scenario
+    scenario,
+    nop=0.0
 ):
     
     
@@ -41,6 +45,9 @@ def rollout_episode(
         
         current_phys = current_aug_state[:, TGPOConfig.IDX_PHYS]
         next_phys = jax.vmap(unicycle_step)(current_phys, action)
+        # process noise as in rl.py --nop: 10 independent 0.02 s draws add up to relative variance nop / 10 per 0.2 s step,
+        # i.e. std sqrt(nop / 10) * 0.2 s * NOP_SCALE = sqrt(10 nop) * (0.04 m, 0.04 m, 0.02 rad, 0.08 m/s)
+        next_phys = next_phys + jnp.sqrt(jnp.reshape(nop, (-1, 1)) / 10.0) * TGPOConfig.DT * NOP_SCALE * jax.random.normal(jax.random.fold_in(subkey, 1), next_phys.shape)
         
      
         next_aug_logic_part = jax.vmap(update_augmented_state, in_axes=(0, 0, 0, None, None))(

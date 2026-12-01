@@ -3,18 +3,37 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import lax, random
+from functools import partial
 
 import config
 from model import jax_dynamics
-from cbf_functions import h_x_jax
+from cbf_functions import h_x_jax, h_parts_jax
 
-@jax.jit
+RA_N_RISK, RA_K_RISK = 128, 50
+RA_ALPHA, RA_CU, RA_B = 0.9, 0.0, 1.0
+RA_H = 0  # CBF part in the RA risk: 0 full h (as in the MPPI cost), 1 h_safe
+
+
+# Gaussian noise of --noa / --nop, fixed and the same in all scenarios: std = sqrt(V) * NOA_STD on the commanded (omega, a)
+# (clipped to the actuator limits afterwards), std = sqrt(V) * dt * NOP_SCALE on the state (x, y, theta, v) after each
+# plant step of dt = 0.02 s, i.e. sqrt(V) * (0.04 m, 0.04 m, 0.02 rad, 0.08 m/s)
+NOA_STD = jnp.array([1.0, 4.0])              # rad/s, m/s^2
+NOP_SCALE = jnp.array([2.0, 2.0, 1.0, 4.0])  # m/s, m/s, rad/s, m/s^2
+
+
+def noisy_step(x, u, k_a, k_p, noa, nop, dt):
+    lim = jnp.array([config.MAX_OMEGA, config.MAX_ACCEL])
+    u = jnp.clip(u + noa ** 0.5 * NOA_STD * random.normal(k_a, (2,)), -lim, lim)
+    return jax_dynamics(x, u, dt=dt) + nop ** 0.5 * dt * NOP_SCALE * random.normal(k_p, (4,))
+
+
+@partial(jax.jit, static_argnames="ra")
 def jax_mppi(state, U, rng_key, t_start,
              n_samples=config.n_samples,
              N=config.N,
              R=config.R,
              dt=config.dt,
-             cbf_cost_weight=1e4):
+             cbf_cost_weight=1e4, ra=False, noa=0.0, nop=0.0):
 
     # --- Cost Calculation Function ---
     def scan_fn(carry, u): 
@@ -61,6 +80,22 @@ def jax_mppi(state, U, rng_key, t_start,
 
     # --- Path Integral Weighting ---
     final_costs = all_costs_and_state[0]
+    if ra:
+        def risk(U_m, key):
+            def one(k):
+                def step(carry, inp):
+                    x, t = carry
+                    u, kk = inp
+                    k_a, k_p = random.split(kk)
+                    x, t = noisy_step(x, u, k_a, k_p, noa, nop, dt), t + dt
+                    return (x, t), jnp.maximum(-h_parts_jax(x, t)[RA_H], 0.0)
+                _, l = lax.scan(step, (state, t_start), (U_m[:RA_K_RISK], random.split(k, RA_K_RISK)))
+                return l.sum()
+            L = jax.vmap(one)(random.split(key, RA_N_RISK))
+            L = RA_B * (L - L.mean()) + L.mean()
+            return lax.top_k(L, int(np.ceil((1 - RA_ALPHA) * RA_N_RISK)))[0].mean()
+        cvar = jax.vmap(risk)(all_seqs, random.split(random.fold_in(rng_key, 2), n_samples))
+        final_costs = final_costs + cbf_cost_weight * cvar * (cvar > RA_CU)
     temperature = config.Temperature
     
     min_cost = jnp.min(final_costs)
